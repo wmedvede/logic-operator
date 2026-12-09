@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"fmt"
 	"testing"
 
 	"github.com/onsi/gomega"
@@ -300,8 +299,8 @@ func TestSecurityEnvVars_OIDC(t *testing.T) {
 
 func TestDefaultRunnerImage_AutoSelect(t *testing.T) {
 	g := gomega.NewWithT(t)
-	minimalExpected := fmt.Sprintf("%s/%s:%s-%s", logicv1.FlowRunnerRegistry, logicv1.FlowRunnerImage, QuarkusFlowVersion, logicv1.ImageVariantMinimal)
-	standardExpected := fmt.Sprintf("%s/%s:%s-%s", logicv1.FlowRunnerRegistry, logicv1.FlowRunnerImage, QuarkusFlowVersion, logicv1.ImageVariantStandard)
+	minimalExpected := logicv1.ResolveFlowRunnerImage(logicv1.ImageVariantMinimal)
+	standardExpected := logicv1.ResolveFlowRunnerImage(logicv1.ImageVariantStandard)
 
 	t.Run("no persistence selects minimal", func(t *testing.T) {
 		g = gomega.NewWithT(t)

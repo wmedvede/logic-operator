@@ -50,7 +50,12 @@ GATEWAY_VERSION ?= {workflow-gateway-version}
 DATA_INDEX_VERSION ?= {data-index-version}
 QUARKUS_FLOW_RUNNER_VERSION ?= {quarkus-flow-runner-version}
 DB_MIGRATOR_VERSION ?= {db-migrator-version}
+VECTOR_VERSION ?= {vector-version}
+DATA_INDEX_IMAGE_FLAVOR ?= postgresql
+VECTOR_IMAGE ?= timberio/vector:$(VECTOR_VERSION)-distroless-libc
 ----
+
+Version variables hold only the semantic version. The packaging flavor of an image tag is not part of the version: the published Data Index image is tagged `$\{DATA_INDEX_VERSION}-$\{DATA_INDEX_IMAGE_FLAVOR}` (for example `{data-index-version}-postgresql`). Vector is an upstream image, so `VECTOR_IMAGE` is an explicit value that defaults to the Vector version and can be overridden on its own, for example to point at a mirror.
 
 `versions.mk` also pins `LOGIC_APPS_REF` to the `logic-apps` tag that provides the Vector configuration (and the `logic-db-migrator` image, which follows the operator version). `make sync-configs` resolves that tag, so release builds do not pick up unreleased `logic-apps` changes. Bump it together with the versions above. To test against unreleased changes, run `make sync-configs LOGIC_APPS_REF=main`.
 
@@ -178,3 +183,7 @@ Neither workflow modifies repository settings, accepts a GitHub App token, or us
 == Helm charts and CRD upgrades
 
 Each release publishes `logic-operator` and `logic-operator-stack` as OCI charts under `ghcr.io/kubesmarts/charts`, and attaches the `.tgz` archives plus `crds.yaml` to the GitHub Release. The charts intentionally exclude CRDs. Apply the release's `crds.yaml` with `kubectl apply --server-side` before the first Helm install and before every `helm upgrade`. See xref:deployment/helm.adoc[Helm Installation] for the commands.
+
+== Upgrade notes: pod rollout on first upgrade
+
+The first operator upgrade that introduces the `app.kubernetes.io/component`, `app.kubernetes.io/part-of` and `app.kubernetes.io/version` labels changes the pod templates of operator-managed Deployments, DaemonSets and Jobs. Expect a one-time rollout of those pods. Selectors and the `app.kubernetes.io/name`, `instance` and `managed-by` labels are unchanged. Existing migration Job names are also unchanged.

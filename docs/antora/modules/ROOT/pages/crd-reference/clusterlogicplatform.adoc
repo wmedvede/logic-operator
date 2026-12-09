@@ -155,9 +155,13 @@ applied onto the operator's default probes while keeping their handlers. A probe
 defines wins whole. `startupProbe` affects durable runtimes only.
 
 |`podTemplate.metadata.labels`, `podTemplate.metadata.annotations`
-|Merged as maps; the runtime wins on a key conflict. Operator labels (`app.kubernetes.io/name`,
-`app.kubernetes.io/managed-by`, `app.kubernetes.io/part-of`) always win over platform and runtime
-values.
+|Merged as maps; the runtime wins on a key conflict. The operator-owned labels
+(`app.kubernetes.io/name`, `app.kubernetes.io/managed-by`, `app.kubernetes.io/component`,
+`app.kubernetes.io/version`, and `app.kubernetes.io/part-of` when the operator sets it) always win
+over platform and runtime values. `app.kubernetes.io/part-of` is the platform name when the runtime
+sets `spec.platformRef.name`; a standalone runtime keeps the value of its own `part-of` label, if any.
+`app.kubernetes.io/version` is the runner version, or `custom` when the runtime sets an image.
+`logic.kubesmarts.org/operator-version` is never set on pod templates.
 |===
 
 `image`, `replicas`, and scheduling fields (such as `nodeSelector`, `tolerations`, and `affinity`)

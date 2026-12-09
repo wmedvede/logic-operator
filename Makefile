@@ -11,13 +11,17 @@ VERSION_LDFLAGS = -X $(VERSION_PACKAGE).gitCommit=$(GIT_COMMIT) \
 	-X $(VERSION_PACKAGE).workflowGatewayVersion=$(GATEWAY_VERSION) \
 	-X $(VERSION_PACKAGE).dataIndexVersion=$(DATA_INDEX_VERSION) \
 	-X $(VERSION_PACKAGE).quarkusFlowRunnerVersion=$(QUARKUS_FLOW_RUNNER_VERSION) \
-	-X $(VERSION_PACKAGE).dbMigratorVersion=$(DB_MIGRATOR_VERSION)
+	-X $(VERSION_PACKAGE).dbMigratorVersion=$(DB_MIGRATOR_VERSION) \
+	-X $(VERSION_PACKAGE).vectorVersion=$(VECTOR_VERSION) \
+	-X $(VERSION_PACKAGE).vectorImage=$(VECTOR_IMAGE)
 VERSION_BUILD_ARGS = --build-arg GIT_COMMIT=$(GIT_COMMIT) \
 	--build-arg OPERATOR_VERSION=$(OPERATOR_VERSION) \
 	--build-arg GATEWAY_VERSION=$(GATEWAY_VERSION) \
 	--build-arg DATA_INDEX_VERSION=$(DATA_INDEX_VERSION) \
 	--build-arg QUARKUS_FLOW_RUNNER_VERSION=$(QUARKUS_FLOW_RUNNER_VERSION) \
-	--build-arg DB_MIGRATOR_VERSION=$(DB_MIGRATOR_VERSION)
+	--build-arg DB_MIGRATOR_VERSION=$(DB_MIGRATOR_VERSION) \
+	--build-arg VECTOR_VERSION=$(VECTOR_VERSION) \
+	--build-arg VECTOR_IMAGE=$(VECTOR_IMAGE)
 
 # CHANNELS define the bundle channels used in the bundle.
 # Add a new line here if you would like to change its default config. (E.g CHANNELS = "candidate,fast,stable")
@@ -93,9 +97,9 @@ all: build
 
 .PHONY: print-versions
 print-versions: ## Print resolved release versions and source commit as key=value lines.
-	@printf 'operator_version=%s\ngateway_version=%s\ndata_index_version=%s\nquarkus_flow_runner_version=%s\ndb_migrator_version=%s\ngit_commit=%s\n' \
+	@printf 'operator_version=%s\ngateway_version=%s\ndata_index_version=%s\nquarkus_flow_runner_version=%s\ndb_migrator_version=%s\nvector_version=%s\nvector_image=%s\ngit_commit=%s\n' \
 		'$(OPERATOR_VERSION)' '$(GATEWAY_VERSION)' '$(DATA_INDEX_VERSION)' \
-		'$(QUARKUS_FLOW_RUNNER_VERSION)' '$(DB_MIGRATOR_VERSION)' '$(GIT_COMMIT)'
+		'$(QUARKUS_FLOW_RUNNER_VERSION)' '$(DB_MIGRATOR_VERSION)' '$(VECTOR_VERSION)' '$(VECTOR_IMAGE)' '$(GIT_COMMIT)'
 
 ##@ General
 
@@ -122,6 +126,7 @@ docs-versions: ## Generate Antora version attributes from versions.mk.
 		':data-index-version: $(DATA_INDEX_VERSION)' \
 		':quarkus-flow-runner-version: $(QUARKUS_FLOW_RUNNER_VERSION)' \
 		':db-migrator-version: $(DB_MIGRATOR_VERSION)' \
+		':vector-version: $(VECTOR_VERSION)' \
 		> $(DOCS_VERSION_ATTRIBUTES)
 	@awk -v v='$(OPERATOR_VERSION)' ' \
 		/^version:/ { print "version: " v; next } \
@@ -328,9 +333,9 @@ QUARKUS_FLOW_RUNNER_STANDARD_IMG ?= quay.io/quarkiverse/quarkus-flow-runner:$(QU
 QUARKUS_FLOW_RUNNER_IMG ?= $(QUARKUS_FLOW_RUNNER_STANDARD_IMG)
 POSTGRES_VERSION ?= 16-alpine
 POSTGRES_IMG ?= postgres:$(POSTGRES_VERSION)
-DATA_INDEX_IMG ?= quay.io/kubesmarts/logic-data-index:$(DATA_INDEX_VERSION)
+DATA_INDEX_IMG ?= quay.io/kubesmarts/logic-data-index:$(DATA_INDEX_VERSION)-$(DATA_INDEX_IMAGE_FLAVOR)
 DB_MIGRATOR_IMG ?= quay.io/kubesmarts/logic-db-migrator:$(DB_MIGRATOR_VERSION)
-VECTOR_IMG ?= timberio/vector:0.54.0-distroless-libc
+VECTOR_IMG ?= $(VECTOR_IMAGE)
 
 .PHONY: kind-create
 kind-create: ## Create a KIND cluster for local development.
