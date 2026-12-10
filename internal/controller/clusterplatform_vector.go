@@ -254,6 +254,13 @@ func (c *vectorComponent) updateVectorStatus(ctx context.Context, plat *logicv1.
 	isReady := ds.Status.DesiredNumberScheduled == ds.Status.NumberReady && ds.Status.DesiredNumberScheduled > 0
 	plat.Status.Vector.Ready = isReady
 
+	plat.Status.Vector.Image, plat.Status.Vector.ImageDigest, err = observeWorkloadImage(ctx, c.Client, plat.Spec.TargetNamespace,
+		&ds.Spec.Template.Spec, ContainerNameVector, SelectorLabels(vectorNameCLP(plat)),
+		plat.Status.Vector.Image, plat.Status.Vector.ImageDigest, true)
+	if err != nil {
+		return err
+	}
+
 	// Set MetricsEndpoint
 	plat.Status.Vector.MetricsEndpoint = fmt.Sprintf(
 		"http://%s.%s.svc.cluster.local:%d/metrics",

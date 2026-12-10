@@ -531,6 +531,12 @@ func (r *LogicFlowRuntimeReconciler) updateStatusDeployment(ctx context.Context,
 
 	rt.Status.ReadyReplicas = deployment.Status.ReadyReplicas
 	rt.Status.Replicas = deployment.Status.Replicas
+	rt.Status.Image, rt.Status.ImageDigest, err = observeWorkloadImage(ctx, r.Client, rt.Namespace,
+		&deployment.Spec.Template.Spec, ContainerNameRunner, SelectorLabels(rt.Name),
+		rt.Status.Image, rt.Status.ImageDigest, true)
+	if err != nil {
+		return err
+	}
 	logicv1.SetCondition(&rt.Status.Conditions, logicv1.ConditionDeploymentAvailable, metav1.ConditionFalse, rt.Generation, logicv1.ReasonDeploymentProgressing, "")
 
 	for _, cond := range deployment.Status.Conditions {

@@ -356,6 +356,17 @@ func (c *workflowGatewayComponent) updateWorkflowGatewayStatus(ctx context.Conte
 		status.Replicas.Current = deploy.Status.Replicas
 		status.Replicas.Ready = deploy.Status.ReadyReplicas
 		status.Replicas.Updated = deploy.Status.UpdatedReplicas
+		var prev logicv1.WorkflowGatewayStatus
+		if plat.Status.Gateway != nil {
+			prev = *plat.Status.Gateway
+		}
+		var imageErr error
+		status.Image, status.ImageDigest, imageErr = observeWorkloadImage(ctx, c.Client, plat.Spec.TargetNamespace,
+			&deploy.Spec.Template.Spec, GatewayContainerName, SelectorLabels(gwName),
+			prev.Image, prev.ImageDigest, true)
+		if imageErr != nil {
+			return imageErr
+		}
 		deploymentReady = deploy.Status.ReadyReplicas > 0
 		if deploymentReady {
 			reason = logicv1.ReasonReady
