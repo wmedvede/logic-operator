@@ -186,7 +186,8 @@ when no platform or runtime value exists.
 
 Optional customization of the migration Job. `dbMigrator.application` follows the same
 `ApplicationSpec` as other components (image, resources, pod template); `replicas` is ignored.
-The image defaults to `quay.io/kubesmarts/logic-db-migrator:{db-migrator-version}`.
+The image defaults to `quay.io/kubesmarts/logic-db-migrator:{db-migrator-version}`, or the value of
+the operator's `RELATED_IMAGE_LOGIC_DB_MIGRATOR` variable when set.
 
 [source,yaml]
 ----
@@ -226,6 +227,10 @@ Status reports readiness for configured components and includes an aggregate `ph
 conditions. Component status is exposed under `status.dataIndex`, `status.vector`,
 `status.gateway`, and `status.dbMigrator`. The `DBMigration` condition summarizes the migration
 Jobs and is mirrored onto every runtime gated by them.
+
+Each of these entries (and each migration under `status.dbMigrator`) also reports the `image`
+configured on the workload and its `imageDigest` (`sha256:...`) as seen on the running pods. The
+digest is left empty when the pods report none, and is only updated when all ready pods agree.
 
 [source,yaml]
 ----
