@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -310,6 +311,45 @@ var _ = Describe("ClusterLogicPlatform Controller", func() {
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name + "-data-index", Namespace: testNamespace}, &dep)).To(Succeed())
 			Expect(dep.Labels).To(HaveKeyWithValue(LabelKeyVersion, LabelVersionCustom))
 			Expect(dep.Spec.Template.Labels).To(HaveKeyWithValue(LabelKeyVersion, LabelVersionCustom))
+		})
+
+		It("resolves the images from RELATED_IMAGE_* and keeps the canonical version label", func() {
+			const dataIndexImage = "registry.example.com/data-index@sha256:0000000000000000000000000000000000000000000000000000000000000001"
+			const gatewayImage = "registry.example.com/gateway@sha256:0000000000000000000000000000000000000000000000000000000000000002"
+			const vectorImage = "registry.example.com/vector@sha256:0000000000000000000000000000000000000000000000000000000000000003"
+			GinkgoT().Setenv(logicv1.EnvRelatedImageDataIndex, dataIndexImage)
+			GinkgoT().Setenv(logicv1.EnvRelatedImageWorkflowGateway, gatewayImage)
+			GinkgoT().Setenv(logicv1.EnvRelatedImageVector, vectorImage)
+
+			name = "test-clp-labels-related"
+			r = newCLPReconciler()
+			nn = createCLP(ctx, name, logicv1.ClusterLogicPlatformSpec{
+				TargetNamespace: testNamespace,
+				DataIndex:       &logicv1.DataIndexSpec{Persistence: persistence},
+				Gateway:         &logicv1.WorkflowGatewaySpec{},
+				Vector:          &logicv1.VectorSpec{},
+			})
+			reconcileCLPAndFetch(ctx, r, nn)
+
+			for _, tc := range []struct{ suffix, image, ver string }{
+				{"-data-index", dataIndexImage, version.GetDataIndexVersion()},
+				{"-workflow-gateway", gatewayImage, version.GetWorkflowGatewayVersion()},
+			} {
+				var dep appsv1.Deployment
+				Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name + tc.suffix, Namespace: testNamespace}, &dep)).To(Succeed(), tc.suffix)
+				Expect(dep.Spec.Template.Spec.Containers[0].Image).To(Equal(tc.image), tc.suffix)
+				Expect(dep.Labels).To(HaveKeyWithValue(LabelKeyVersion, tc.ver), tc.suffix)
+				Expect(dep.Spec.Template.Labels).To(HaveKeyWithValue(LabelKeyVersion, tc.ver), tc.suffix)
+				for k, v := range dep.Labels {
+					Expect(validation.IsValidLabelValue(v)).To(BeEmpty(), k)
+				}
+			}
+
+			var ds appsv1.DaemonSet
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name + "-vector", Namespace: testNamespace}, &ds)).To(Succeed())
+			Expect(ds.Spec.Template.Spec.Containers[0].Image).To(Equal(vectorImage))
+			Expect(ds.Labels).To(HaveKeyWithValue(LabelKeyVersion, version.GetVectorVersion()))
+			Expect(ds.Spec.Template.Labels).To(HaveKeyWithValue(LabelKeyVersion, version.GetVectorVersion()))
 		})
 
 		It("labels the Vector DaemonSet, keeping operator-version off the pod template", func() {

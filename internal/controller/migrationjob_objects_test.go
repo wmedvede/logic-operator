@@ -11,6 +11,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 const testMigrationNamespace = "workflows"
@@ -326,4 +327,39 @@ func TestMigrationJobName_GoldenFromBeforeComponentLabels(t *testing.T) {
 	plat.Spec.DBMigrator = &logicv1.DBMigratorSpec{Application: logicv1.ApplicationSpec{Image: "my-registry.io/my-migrator:v1.2.3"}}
 
 	g.Expect(buildMigrationJob(plat, migrationTargets(plat)[0]).Name).To(gomega.Equal("test-platform-db-migrator-runtime-7b7bf4ee"))
+}
+
+func TestBuildMigrationJob_RelatedImageEnv(t *testing.T) {
+	const pinned = "registry.example.com/migrator@" + testDigestA
+	plat := testMigrationPlatform(testDatastore("runtime", logicv1.DBMigrationStrategyJob), logicv1.DatastoreSpec{})
+
+	t.Run("the variable sets the image and the version stays canonical", func(t *testing.T) {
+		g := gomega.NewWithT(t)
+		t.Setenv(logicv1.EnvRelatedImageDBMigrator, pinned)
+		job := buildMigrationJob(plat, migrationTargets(plat)[0])
+		g.Expect(containerImage(&job.Spec.Template.Spec, MigrationContainerName)).To(gomega.Equal(pinned))
+		g.Expect(job.Spec.Template.Labels).To(gomega.HaveKeyWithValue(LabelKeyVersion, version.GetDBMigratorVersion()))
+		g.Expect(job.Labels).To(gomega.HaveKeyWithValue(LabelKeyVersion, version.GetDBMigratorVersion()))
+	})
+
+	t.Run("a user image wins over the variable and is labeled custom", func(t *testing.T) {
+		g := gomega.NewWithT(t)
+		t.Setenv(logicv1.EnvRelatedImageDBMigrator, pinned)
+		custom := plat.DeepCopy()
+		custom.Spec.DBMigrator = &logicv1.DBMigratorSpec{Application: logicv1.ApplicationSpec{Image: "my-registry.io/migrator:1"}}
+		job := buildMigrationJob(custom, migrationTargets(custom)[0])
+		g.Expect(containerImage(&job.Spec.Template.Spec, MigrationContainerName)).To(gomega.Equal("my-registry.io/migrator:1"))
+		g.Expect(job.Spec.Template.Labels).To(gomega.HaveKeyWithValue(LabelKeyVersion, LabelVersionCustom))
+	})
+
+	t.Run("every Job label is a valid label value", func(t *testing.T) {
+		g := gomega.NewWithT(t)
+		t.Setenv(logicv1.EnvRelatedImageDBMigrator, pinned)
+		job := buildMigrationJob(plat, migrationTargets(plat)[0])
+		for _, labels := range []map[string]string{job.Labels, job.Spec.Template.Labels} {
+			for k, v := range labels {
+				g.Expect(validation.IsValidLabelValue(v)).To(gomega.BeEmpty(), k)
+			}
+		}
+	})
 }

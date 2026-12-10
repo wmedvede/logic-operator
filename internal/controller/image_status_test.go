@@ -195,3 +195,133 @@ func TestDBMigrator_RecordsImageAndDigest(t *testing.T) {
 	g.Expect(plat.Status.DBMigrator.Migrations[0].Image).To(gomega.Equal("repo/migrator:next"))
 	g.Expect(plat.Status.DBMigrator.Migrations[0].ImageDigest).To(gomega.BeEmpty())
 }
+
+// TestPlatformComponents_RecordImageAndDigest covers the status entries of Data Index, Gateway and Vector.
+func TestPlatformComponents_RecordImageAndDigest(t *testing.T) {
+	const ns = "platform-ns"
+	newPlatform := func() *logicv1.ClusterLogicPlatform {
+		return &logicv1.ClusterLogicPlatform{
+			ObjectMeta: metav1.ObjectMeta{Name: "plat", UID: "uid-1", Generation: 1},
+			Spec: logicv1.ClusterLogicPlatformSpec{
+				TargetNamespace: ns,
+				DataIndex:       &logicv1.DataIndexSpec{},
+				Gateway:         &logicv1.WorkflowGatewaySpec{},
+				Vector:          &logicv1.VectorSpec{},
+			},
+		}
+	}
+	podSpec := func(container, image string) corev1.PodTemplateSpec {
+		return corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: container, Image: image}}}}
+	}
+
+	components := []struct {
+		name      string
+		workload  func(plat *logicv1.ClusterLogicPlatform, image string) client.Object
+		workName  func(plat *logicv1.ClusterLogicPlatform) string
+		container string
+		update    func(ctx context.Context, c *ClusterLogicPlatformReconciler, plat *logicv1.ClusterLogicPlatform) error
+		observed  func(plat *logicv1.ClusterLogicPlatform) (string, string)
+	}{
+		{
+			name:      "data index",
+			workName:  dataIndexNameCLP,
+			container: ContainerNameDataIndex,
+			workload: func(plat *logicv1.ClusterLogicPlatform, image string) client.Object {
+				return &appsv1.Deployment{
+					ObjectMeta: metav1.ObjectMeta{Name: dataIndexNameCLP(plat), Namespace: ns},
+					Spec:       appsv1.DeploymentSpec{Template: podSpec(ContainerNameDataIndex, image)},
+				}
+			},
+			update: func(ctx context.Context, r *ClusterLogicPlatformReconciler, plat *logicv1.ClusterLogicPlatform) error {
+				return (&dataIndexComponent{r}).updateDataIndexStatusDeployment(ctx, plat)
+			},
+			observed: func(plat *logicv1.ClusterLogicPlatform) (string, string) {
+				return plat.Status.DataIndex.Service.Image, plat.Status.DataIndex.Service.ImageDigest
+			},
+		},
+		{
+			name:      "gateway",
+			workName:  workflowGatewayNameCLP,
+			container: GatewayContainerName,
+			workload: func(plat *logicv1.ClusterLogicPlatform, image string) client.Object {
+				return &appsv1.Deployment{
+					ObjectMeta: metav1.ObjectMeta{Name: workflowGatewayNameCLP(plat), Namespace: ns},
+					Spec:       appsv1.DeploymentSpec{Template: podSpec(GatewayContainerName, image)},
+				}
+			},
+			update: func(ctx context.Context, r *ClusterLogicPlatformReconciler, plat *logicv1.ClusterLogicPlatform) error {
+				return (&workflowGatewayComponent{r}).updateWorkflowGatewayStatus(ctx, plat)
+			},
+			observed: func(plat *logicv1.ClusterLogicPlatform) (string, string) {
+				return plat.Status.Gateway.Image, plat.Status.Gateway.ImageDigest
+			},
+		},
+		{
+			name:      "vector",
+			workName:  vectorNameCLP,
+			container: ContainerNameVector,
+			workload: func(plat *logicv1.ClusterLogicPlatform, image string) client.Object {
+				return &appsv1.DaemonSet{
+					ObjectMeta: metav1.ObjectMeta{Name: vectorNameCLP(plat), Namespace: ns},
+					Spec:       appsv1.DaemonSetSpec{Template: podSpec(ContainerNameVector, image)},
+				}
+			},
+			update: func(ctx context.Context, r *ClusterLogicPlatformReconciler, plat *logicv1.ClusterLogicPlatform) error {
+				return (&vectorComponent{r}).updateVectorStatus(ctx, plat)
+			},
+			observed: func(plat *logicv1.ClusterLogicPlatform) (string, string) {
+				return plat.Status.Vector.Image, plat.Status.Vector.ImageDigest
+			},
+		},
+	}
+
+	for _, tc := range components {
+		t.Run(tc.name, func(t *testing.T) {
+			g := gomega.NewWithT(t)
+			ctx := context.Background()
+			plat := newPlatform()
+			plat.Status.DataIndex = &logicv1.DataIndexStatus{}
+			scheme := runtime.NewScheme()
+			g.Expect(clientgoscheme.AddToScheme(scheme)).To(gomega.Succeed())
+			g.Expect(logicv1.AddToScheme(scheme)).To(gomega.Succeed())
+
+			const image = "repo/component:1"
+			pod := func(name, imageID string) *corev1.Pod {
+				p := imagePod(name, tc.container, image, imageID, true)
+				p.Namespace = ns
+				p.Labels = SelectorLabels(tc.workName(plat))
+				return &p
+			}
+			podA := pod("a", "docker-pullable://repo/component@"+testDigestA)
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(tc.workload(plat, image), podA).Build()
+			r := &ClusterLogicPlatformReconciler{Client: c, Scheme: scheme}
+
+			// The image comes from the workload, the digest from the pods.
+			g.Expect(tc.update(ctx, r, plat)).To(gomega.Succeed())
+			gotImage, gotDigest := tc.observed(plat)
+			g.Expect(gotImage).To(gomega.Equal(image))
+			g.Expect(gotDigest).To(gomega.Equal(testDigestA))
+
+			// Mixed digests during a rollout: the previous value is kept.
+			g.Expect(c.Create(ctx, pod("b", "repo/component@"+testDigestB))).To(gomega.Succeed())
+			g.Expect(tc.update(ctx, r, plat)).To(gomega.Succeed())
+			_, gotDigest = tc.observed(plat)
+			g.Expect(gotDigest).To(gomega.Equal(testDigestA))
+
+			// No pod left: the recorded digest survives for the same image.
+			g.Expect(c.DeleteAllOf(ctx, &corev1.Pod{}, client.InNamespace(ns))).To(gomega.Succeed())
+			g.Expect(tc.update(ctx, r, plat)).To(gomega.Succeed())
+			_, gotDigest = tc.observed(plat)
+			g.Expect(gotDigest).To(gomega.Equal(testDigestA))
+
+			// A new image without observed pods drops the stale digest.
+			const next = "repo/component:2"
+			g.Expect(c.Delete(ctx, tc.workload(plat, image))).To(gomega.Succeed())
+			g.Expect(c.Create(ctx, tc.workload(plat, next))).To(gomega.Succeed())
+			g.Expect(tc.update(ctx, r, plat)).To(gomega.Succeed())
+			gotImage, gotDigest = tc.observed(plat)
+			g.Expect(gotImage).To(gomega.Equal(next))
+			g.Expect(gotDigest).To(gomega.BeEmpty())
+		})
+	}
+}

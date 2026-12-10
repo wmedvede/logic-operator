@@ -265,3 +265,65 @@ func TestObjectLabelsVersusPodLabels(t *testing.T) {
 	g.Expect(obj).To(gomega.HaveKeyWithValue(LabelKeyOperatorVersion, version.GetOperatorVersion()))
 	g.Expect(obj).To(gomega.HaveKeyWithValue(LabelKeyComponent, ComponentRunner))
 }
+
+func TestRunnerLabelConfig_CustomImageAfterPlatformDefaultsMerge(t *testing.T) {
+	defaults := &logicv1.ApplicationDefaultsSpec{ImagePullPolicy: "Always"}
+	rt := &logicv1.LogicFlowRuntime{}
+	rt.Name = testRuntimeName
+
+	cases := map[string]struct {
+		app  logicv1.ApplicationSpec
+		want bool
+	}{
+		"no image":                    {logicv1.ApplicationSpec{}, false},
+		"image":                       {logicv1.ApplicationSpec{Image: testImageTop}, true},
+		"container.image":             {logicv1.ApplicationSpec{Container: logicv1.ContainerSpec{Image: testImageContainer}}, true},
+		"podTemplate.container.image": {logicv1.ApplicationSpec{PodTemplate: logicv1.PodTemplateSpec{Container: logicv1.ContainerSpec{Image: testImageBase}}}, true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			g := gomega.NewWithT(t)
+			effective, _, err := mergeApplicationDefaults(&tc.app, defaults)
+			g.Expect(err).NotTo(gomega.HaveOccurred())
+			g.Expect(runnerLabelConfig(rt, &effective).Custom).To(gomega.Equal(tc.want))
+			want := version.GetQuarkusFlowRunnerVersion()
+			if tc.want {
+				want = LabelVersionCustom
+			}
+			g.Expect(ComponentLabels(runnerLabelConfig(rt, &effective))).To(gomega.HaveKeyWithValue(LabelKeyVersion, want))
+		})
+	}
+}
+
+// A RELATED_IMAGE_* value, typically a digest-pinned reference, never leaks into the labels.
+func TestComponentLabels_IgnoreRelatedImageEnv(t *testing.T) {
+	const pinned = "registry.example.com/img@" + testDigestA
+	for _, env := range []string{
+		logicv1.EnvRelatedImageDataIndex, logicv1.EnvRelatedImageWorkflowGateway, logicv1.EnvRelatedImageDBMigrator,
+		logicv1.EnvRelatedImageVector, logicv1.EnvRelatedImageFlowRunnerMinimal, logicv1.EnvRelatedImageFlowRunnerStandard,
+	} {
+		t.Setenv(env, pinned)
+	}
+	g := gomega.NewWithT(t)
+	plat := &logicv1.ClusterLogicPlatform{ObjectMeta: metav1.ObjectMeta{Name: "plat"}}
+	rt := &logicv1.LogicFlowRuntime{}
+	rt.Name = testRuntimeName
+
+	want := map[string]string{
+		ComponentDataIndex:  version.GetDataIndexVersion(),
+		ComponentGateway:    version.GetWorkflowGatewayVersion(),
+		ComponentVector:     version.GetVectorVersion(),
+		ComponentDBMigrator: version.GetDBMigratorVersion(),
+		ComponentRunner:     version.GetQuarkusFlowRunnerVersion(),
+	}
+	for _, cfg := range []ComponentLabelConfig{
+		dataIndexLabelConfig(plat), gatewayLabelConfig(plat), vectorLabelConfig(plat), dbMigratorLabelConfig(plat),
+		runnerLabelConfig(rt, &rt.Spec.ApplicationSpec),
+	} {
+		labels := ComponentLabels(cfg)
+		g.Expect(labels).To(gomega.HaveKeyWithValue(LabelKeyVersion, want[cfg.Component]), cfg.Component)
+		for k, v := range labels {
+			g.Expect(validation.IsValidLabelValue(v)).To(gomega.BeEmpty(), k)
+		}
+	}
+}

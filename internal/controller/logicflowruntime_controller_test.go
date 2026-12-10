@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -676,6 +677,39 @@ var _ = Describe("LogicFlowRuntime Controller", func() {
 			Expect(k8sClient.Get(ctx, nn, &dep)).To(Succeed())
 			Expect(dep.Labels).To(HaveKeyWithValue(LabelKeyVersion, LabelVersionCustom))
 			Expect(dep.Spec.Template.Labels).To(HaveKeyWithValue(LabelKeyVersion, LabelVersionCustom))
+		})
+
+		It("resolves the runner image from RELATED_IMAGE_* and keeps the canonical version label", func() {
+			const minimalImage = "registry.example.com/runner@sha256:0000000000000000000000000000000000000000000000000000000000000004"
+			GinkgoT().Setenv(logicv1.EnvRelatedImageFlowRunnerMinimal, minimalImage)
+			nn = createRuntime(ctx, "test-labels-related", ephemeralSpec())
+			reconcileAndFetch(ctx, r, nn)
+
+			var dep appsv1.Deployment
+			Expect(k8sClient.Get(ctx, nn, &dep)).To(Succeed())
+			Expect(mainContainer(&dep).Image).To(Equal(minimalImage))
+			Expect(dep.Labels).To(HaveKeyWithValue(LabelKeyVersion, version.GetQuarkusFlowRunnerVersion()))
+			Expect(dep.Spec.Template.Labels).To(HaveKeyWithValue(LabelKeyVersion, version.GetQuarkusFlowRunnerVersion()))
+			for k, v := range dep.Labels {
+				Expect(validation.IsValidLabelValue(v)).To(BeEmpty(), k)
+			}
+		})
+
+		It("keeps name, instance, managed-by and the selectors unchanged", func() {
+			nn = createRuntime(ctx, "test-labels-regression", ephemeralSpec())
+			rt := reconcileAndFetch(ctx, r, nn)
+
+			var dep appsv1.Deployment
+			Expect(k8sClient.Get(ctx, nn, &dep)).To(Succeed())
+			var svc corev1.Service
+			Expect(k8sClient.Get(ctx, nn, &svc)).To(Succeed())
+			for _, labels := range []map[string]string{dep.Labels, dep.Spec.Template.Labels, svc.Labels} {
+				Expect(labels).To(HaveKeyWithValue(testLabelKeyName, nn.Name))
+				Expect(labels).To(HaveKeyWithValue(testLabelKeyManagedBy, LabelManagedBy))
+			}
+			Expect(dep.Spec.Selector.MatchLabels).To(Equal(SelectorLabels(nn.Name)))
+			Expect(svc.Spec.Selector).To(Equal(SelectorLabels(nn.Name)))
+			Expect(rt.Status.Selector).To(Equal(labels.Set(SelectorLabels(nn.Name)).String()))
 		})
 
 		It("uses the user part-of label when the runtime has no platformRef", func() {

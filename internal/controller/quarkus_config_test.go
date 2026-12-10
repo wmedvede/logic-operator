@@ -1128,3 +1128,28 @@ func TestWithFlywayPersistenceVars(t *testing.T) {
 		g.Expect(envOf(nil)).To(gomega.HaveKeyWithValue("QUARKUS_FLYWAY_MIGRATE_AT_START", "true"))
 	})
 }
+
+func TestDefaultRunnerImage_UsesRelatedImageEnv(t *testing.T) {
+	const minimalPinned = "registry.example.com/runner@" + testDigestA
+	const standardPinned = "registry.example.com/runner@" + testDigestB
+	t.Setenv(logicv1.EnvRelatedImageFlowRunnerMinimal, minimalPinned)
+	t.Setenv(logicv1.EnvRelatedImageFlowRunnerStandard, standardPinned)
+
+	t.Run("no persistence resolves the minimal variable", func(t *testing.T) {
+		c := corev1ac.Container().WithName(ContainerNameRunner)
+		DefaultRunnerImage(nil)(c)
+		gomega.NewWithT(t).Expect(*c.Image).To(gomega.Equal(minimalPinned))
+	})
+
+	t.Run("persistence resolves the standard variable", func(t *testing.T) {
+		c := corev1ac.Container().WithName(ContainerNameRunner)
+		DefaultRunnerImage(&logicv1.DatastoreSpec{PostgreSQL: &logicv1.PersistencePostgreSQL{}})(c)
+		gomega.NewWithT(t).Expect(*c.Image).To(gomega.Equal(standardPinned))
+	})
+
+	t.Run("a user image still wins over the variable", func(t *testing.T) {
+		c := corev1ac.Container().WithName(ContainerNameRunner).WithImage("my-registry/custom-runner:1.0")
+		DefaultRunnerImage(nil)(c)
+		gomega.NewWithT(t).Expect(*c.Image).To(gomega.Equal("my-registry/custom-runner:1.0"))
+	})
+}
